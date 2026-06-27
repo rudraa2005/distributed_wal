@@ -94,7 +94,6 @@ So on startup:
 5. skip everything <= 7800, already applied
 meta.json being gone costs you the fast path. You lose nothing else. The data file and the WAL segments together contain everything needed for full recovery.
 
-
 1. Durability    → fsync after every record write
 2. Corruption    → CRC32 on every record
 3. Stale data    → LSN sequence validation  

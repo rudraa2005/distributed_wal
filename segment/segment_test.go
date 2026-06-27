@@ -79,7 +79,7 @@ func TestOpenSegment(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		err = seg.Write(enc)
+		err = seg.WriteNoSync(enc)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -132,7 +132,7 @@ func TestWriteBoundary(t *testing.T) {
 
 	for {
 
-		err = seg.Write(enc)
+		err = seg.WriteNoSync(enc)
 
 		if err != nil {
 

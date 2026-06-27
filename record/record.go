@@ -40,11 +40,7 @@ func (record *Record) Encode() ([]byte, error) {
 	binary.BigEndian.PutUint32(buf[12:16], uint32(len(record.Payload)))
 	buf[16] = byte(record.Type)
 	copy(buf[17:], record.Payload)
-	fmt.Printf("buf len = %d\n", len(buf))
-	fmt.Printf("buf bytes = %v\n", buf)
-
 	checksum := crc32.ChecksumIEEE(buf[4:])
-	fmt.Printf("Checksum: %d", checksum)
 	binary.BigEndian.PutUint32(buf[0:4], checksum)
 
 	return buf, nil

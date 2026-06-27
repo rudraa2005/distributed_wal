@@ -19,6 +19,7 @@ type Segment struct {
 	CRC32       uint32
 	maxSize     uint64
 	WriteOffset int64
+	LastLSN     uint64
 }
 
 const Magic uint32 = 0x4457414C
@@ -99,18 +100,18 @@ func OpenSegment(path string) (*Segment, error) {
 
 	offset := int64(32)
 	lastLSN := first_lsn - 1
+	header2 := make([]byte, 17)
 	for {
-		header := make([]byte, 17)
-		_, err := file.ReadAt(header, offset)
+		_, err := file.ReadAt(header2, offset)
 		if err != nil {
 			break
 		}
 
-		if binary.BigEndian.Uint32(header[0:4]) == 0 {
+		if binary.BigEndian.Uint32(header2[0:4]) == 0 {
 			break
 		}
 
-		length := binary.BigEndian.Uint32(header[12:16])
+		length := binary.BigEndian.Uint32(header2[12:16])
 
 		payload := make([]byte, length)
 
@@ -119,7 +120,7 @@ func OpenSegment(path string) (*Segment, error) {
 			break
 		}
 
-		recordBytes := append(header, payload...)
+		recordBytes := append(header2, payload...)
 
 		rec, err := record.Decode(recordBytes)
 		if err != nil {
@@ -141,10 +142,11 @@ func OpenSegment(path string) (*Segment, error) {
 		CRC32:       checksum,
 		WriteOffset: offset,
 		maxSize:     64 << 20,
+		LastLSN:     lastLSN,
 	}, nil
 }
 
-func (s *Segment) Write(encoded []byte) error {
+func (s *Segment) WriteNoSync(encoded []byte) error {
 
 	if s.WriteOffset+int64(len(encoded)) > int64(s.maxSize) {
 		return fmt.Errorf("Size error")
@@ -159,6 +161,28 @@ func (s *Segment) Write(encoded []byte) error {
 	if err != nil {
 		return err
 	}
+	s.WriteOffset += int64(len(encoded))
+
+	return nil
+}
+
+func (s *Segment) Write(encoded []byte) error {
+
+	if s.WriteOffset+int64(len(encoded)) >
+		int64(s.maxSize) {
+
+		return fmt.Errorf("Size error")
+	}
+
+	_, err := s.File.WriteAt(
+		encoded,
+		s.WriteOffset,
+	)
+
+	if err != nil {
+		return err
+	}
+
 	s.WriteOffset += int64(len(encoded))
 
 	return nil
