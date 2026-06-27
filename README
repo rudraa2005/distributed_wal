@@ -1,0 +1,183 @@
+# Distributed WAL
+
+A crash-safe Write Ahead Log implementation in Go featuring segmented storage, CRC-based corruption detection, checkpointing, recovery, and group commit.
+
+---
+
+## What is a WAL?
+
+A Write Ahead Log (WAL) guarantees durability by ensuring that every modification is persisted to stable storage before it is considered committed. Instead of directly mutating application state, operations are first appended sequentially to a log. If a crash occurs, the system reconstructs state by replaying the log from the last known consistent point. WALs provide an ordering contract through Log Sequence Numbers (LSNs), allowing recovery to distinguish valid records from stale, corrupted, or partially written data.
+
+---
+
+## Architecture
+
+The system is organized into three layers.
+
+* **Record Layer** – Encodes logical operations into binary WAL records, computes CRC32 checksums, and validates records during recovery.
+
+* **Segment Layer** – Manages fixed-size segment files, segment headers, forward scans, pre-allocation, and segment rotation.
+
+* **WAL Manager** – Generates monotonically increasing LSNs, coordinates group commit, manages checkpoints, performs recovery, and persists metadata.
+
+---
+
+### Record Format
+
+Each WAL record is serialized using the following binary layout.
+
+| Field   | Size     |
+| ------- | -------- |
+| CRC32   | 4 bytes  |
+| LSN     | 8 bytes  |
+| Length  | 4 bytes  |
+| Type    | 1 byte   |
+| Payload | Variable |
+
+Supported record types:
+
+* INSERT
+* UPDATE
+* DELETE
+* COMMIT
+* ABORT
+* CHECKPOINT
+
+CRC32 validates record integrity, while LSNs ensure ordering and detect stale or out-of-sequence records.
+
+---
+
+### Segment Files
+
+Instead of maintaining one large append-only file, the WAL is split into fixed-size segments.
+
+Each segment contains a 32-byte header:
+
+| Field       | Size    |
+| ----------- | ------- |
+| Magic Bytes | 4 bytes |
+| Segment ID  | 8 bytes |
+| First LSN   | 8 bytes |
+| Created At  | 8 bytes |
+| CRC32       | 4 bytes |
+
+Segments are preallocated to 64 MB and scanned forward during startup to determine the valid tail of the log.
+
+When a segment becomes full, the WAL rotates to a newly created segment.
+
+Old segments covered by a checkpoint can be safely deleted.
+
+---
+
+### WAL Manager
+
+The WAL manager is responsible for:
+
+* Generating monotonically increasing LSNs
+* Managing the active segment
+* Performing segment rotation
+* Coordinating group commit
+* Writing checkpoints
+* Recovering after crashes
+* Persisting metadata
+
+Group commit batches multiple pending writes together, performs a single `fsync`, and wakes all waiting writers simultaneously.
+
+Checkpoints are represented as ordinary WAL records with `Type = CHECKPOINT`.
+
+---
+
+## Guarantees
+
+The implementation provides the following guarantees.
+
+* **Durability**
+  Records are persisted to disk and acknowledged only after a successful `fsync`.
+
+* **Crash Recovery**
+  Recovery begins from the most recent checkpoint and replays records forward until an invalid or incomplete record is encountered.
+
+* **Corruption Detection**
+  Every record and segment header is protected by CRC32 checksums.
+
+---
+
+## Design Decisions
+
+### CRC32 instead of SHA256
+
+CRC32 is extremely fast and highly effective at detecting accidental corruption. Cryptographic guarantees are unnecessary for WAL integrity checks.
+
+### Group Commit
+
+Group commit improves throughput by batching multiple writers into a single disk synchronization operation.
+
+This reduces overall I/O cost at the expense of a small increase in write latency.
+
+### Segment Rotation
+
+Using fixed-size segment files avoids maintaining a massive append-only file, simplifies deletion, and allows old segments to be removed with a single unlink operation.
+
+---
+
+## Benchmarks
+
+Benchmarks were executed on a single machine using Go's benchmarking framework.
+
+| Benchmark                          | Throughput                  |
+| ---------------------------------- | --------------------------- |
+| Single writer                      | ~4.5 ms/op                  |
+| Parallel writer (batch size ≈ 7–8) | Higher aggregate throughput |
+
+Example benchmark invocation:
+
+```bash
+go test -bench=. -benchmem ./...
+```
+
+---
+
+## Recovery Model
+
+Recovery follows a checkpoint-based replay strategy.
+
+1. Read and validate `meta.json`.
+2. Open the segment containing the last checkpoint.
+3. Seek to the checkpoint offset.
+4. Read records sequentially.
+5. Verify CRC32 and LSN ordering.
+6. Replay records with `LSN > last_applied_lsn`.
+7. Stop at padding, corruption, or torn writes.
+
+Applications using the WAL should maintain a `last_applied_lsn` inside their own data file header to make replay idempotent.
+
+---
+
+## Future Improvements
+
+* Background checkpoint worker
+* Timed group commit batching
+* Segment compression
+* Snapshot-based checkpoints
+* Replication support
+* Metrics and observability
+
+---
+
+## Running Tests
+
+```bash
+go test ./...
+```
+
+Run benchmarks:
+
+```bash
+go test -bench=. -benchmem ./...
+```
+
+---
+
+## License
+
+MIT License
